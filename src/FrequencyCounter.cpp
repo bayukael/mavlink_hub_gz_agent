@@ -36,8 +36,9 @@ namespace pendarlab::sdk::mavlink_hub
     }
   }
 
-  /// Computes the rate over the sliding window: stored timestamps divided by the span
-  /// between the newest and oldest, or 0.0 when there is no measurable span.
+  /// Computes the rate over the sliding window: the number of intervals between the
+  /// stored timestamps (one less than their count) divided by the span between the
+  /// newest and oldest, or 0.0 when there is no measurable span.
   double FrequencyCounter::frequency()
   {
     std::lock_guard<std::mutex> lock(d->mtx);
@@ -50,7 +51,7 @@ namespace pendarlab::sdk::mavlink_hub
       // undefined; report zero instead of dividing by zero.
       return 0.0;
     }
-    return static_cast<double>(d->samples.size()) /
+    return static_cast<double>(d->samples.size() - 1) /
            std::chrono::duration<double>(span).count();
   }
 } // namespace pendarlab::sdk::mavlink_hub
