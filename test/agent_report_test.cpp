@@ -70,40 +70,40 @@ TEST(AgentReport, ReportsRoundedIntegerRatesPerStream)
   FakeClock clock;
   AgentReport report([&clock]() { return clock.now(); });
 
-  // Actuator (tx_gz): 5 events 0.125 s apart -> the 5-ts window spans 0.5 s -> 10 Hz.
+  // Actuator (tx_gz): 5 events 0.125 s apart -> the 5-ts window spans 0.5 s -> 8 Hz.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteActuatorPublish(); }, clock, std::chrono::milliseconds(125));
   }
-  // IMU (rx_gz 1): 5 events 0.25 s apart -> the window spans 1 s -> 5 Hz.
+  // IMU (rx_gz 1): 5 events 0.25 s apart -> the window spans 1 s -> 4 Hz.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteImu(); }, clock, std::chrono::milliseconds(250));
   }
-  // Baro (rx_gz 2): 5 events 0.25 s apart -> 5 Hz.
+  // Baro (rx_gz 2): 5 events 0.25 s apart -> 4 Hz.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteBaro(); }, clock, std::chrono::milliseconds(250));
   }
   // Mag, pose, navsat (rx_gz 3-5): no events -> 0 Hz.
-  // HIL_SENSOR (tx_mav): 5 events 0.125 s apart -> 10 Hz.
+  // HIL_SENSOR (tx_mav): 5 events 0.125 s apart -> 8 Hz.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteHilSensorSend(); }, clock, std::chrono::milliseconds(125));
   }
   // HIL_ACTUATOR_CONTROLS (rx_mav): 5 events 1 s apart -> the window spans 4 s ->
-  // 5/4 = 1.25 Hz, rounded to 1.
+  // 4/4 = 1 Hz, rounded to 1.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteHilActuatorControlsReceive(); }, clock, std::chrono::seconds(1));
   }
 
-  EXPECT_EQ(report.build(), "10|5/5/0/0/0|10|1");
+  EXPECT_EQ(report.build(), "8|4/4/0/0/0|8|1");
 }
 
 TEST(AgentReport, RoundsFractionsToTheNearestHz)
 {
   FakeClock clock;
   AgentReport report([&clock]() { return clock.now(); });
-  // NavSat (rx_gz 5): 5 events 0.3 s apart -> the 5-ts window spans 1.2 s -> 5/1.2 ≈ 4.17
-  // Hz, rounded to 4.
+  // NavSat (rx_gz 5): 5 events 0.3 s apart -> the 5-ts window spans 1.2 s -> 4/1.2 ≈ 3.33
+  // Hz, rounded to 3.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteNavsat(); }, clock, std::chrono::milliseconds(300));
   }
-  EXPECT_EQ(report.build(), "0|0/0/0/0/4|0|0");
+  EXPECT_EQ(report.build(), "0|0/0/0/0/3|0|0");
 }

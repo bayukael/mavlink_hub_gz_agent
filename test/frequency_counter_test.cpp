@@ -63,8 +63,8 @@ TEST(FrequencyCounter, MeasuresRateFromTheSlidingWindow)
   noteAndAdvance(counter, clock, std::chrono::milliseconds(250));
   noteAndAdvance(counter, clock, std::chrono::milliseconds(250));
   noteAndAdvance(counter, clock, std::chrono::milliseconds(0));
-  // 5 timestamps over a 1 s span -> 5 Hz.
-  EXPECT_DOUBLE_EQ(counter.frequency(), 5.0);
+  // 5 timestamps span 1 s, which contains 4 intervals -> 4 Hz.
+  EXPECT_DOUBLE_EQ(counter.frequency(), 4.0);
 }
 
 TEST(FrequencyCounter, KeepsOnlyTheNewestFiveSamples)
@@ -75,8 +75,8 @@ TEST(FrequencyCounter, KeepsOnlyTheNewestFiveSamples)
   for (int i = 0; i < 10; i++) {
     noteAndAdvance(counter, clock, std::chrono::milliseconds(100));
   }
-  // 5 timestamps over a 0.4 s span -> 12.5 Hz.
-  EXPECT_DOUBLE_EQ(counter.frequency(), 12.5);
+  // 5 timestamps span 0.4 s, which contains 4 intervals -> 10 Hz.
+  EXPECT_DOUBLE_EQ(counter.frequency(), 10.0);
 }
 
 TEST(FrequencyCounter, RateScalesWithSpanBetweenTwoEvents)
@@ -85,8 +85,8 @@ TEST(FrequencyCounter, RateScalesWithSpanBetweenTwoEvents)
   auto counter = makeCounter(clock);
   noteAndAdvance(counter, clock, std::chrono::milliseconds(500));
   noteAndAdvance(counter, clock, std::chrono::milliseconds(0));
-  // 2 timestamps over a 0.5 s span -> 4 Hz.
-  EXPECT_DOUBLE_EQ(counter.frequency(), 4.0);
+  // 2 timestamps span 0.5 s, which contains 1 interval -> 2 Hz.
+  EXPECT_DOUBLE_EQ(counter.frequency(), 2.0);
 }
 
 TEST(FrequencyCounter, ZeroLengthWindowReportsZero)
@@ -105,7 +105,7 @@ TEST(FrequencyCounter, ReadingDoesNotResetTheWindow)
   auto counter = makeCounter(clock);
   noteAndAdvance(counter, clock, std::chrono::milliseconds(500));
   noteAndAdvance(counter, clock, std::chrono::milliseconds(0));
-  EXPECT_DOUBLE_EQ(counter.frequency(), 4.0);
+  EXPECT_DOUBLE_EQ(counter.frequency(), 2.0);
   // The window is unchanged by the read; the same rate is reported again.
-  EXPECT_DOUBLE_EQ(counter.frequency(), 4.0);
+  EXPECT_DOUBLE_EQ(counter.frequency(), 2.0);
 }
