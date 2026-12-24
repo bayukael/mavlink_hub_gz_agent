@@ -29,8 +29,8 @@ namespace pendarlab::sdk::mavlink_hub
 
     /** Returns the agent's single-line frequency report: the receive rate of every Gazebo
         topic it subscribes to, the send rate of the Gazebo topic it publishes, and the
-        receive/send rate of the HIL actuator-control / HIL sensor MAVLink messages it
-        receives/sends. Overrides the SDK Agent report. @return the report string. */
+        receive/send rate of the HIL actuator-control / HIL sensor and GPS MAVLink messages
+        it receives/sends. Overrides the SDK Agent report. @return the report string. */
     std::string report() const override;
 
   protected:

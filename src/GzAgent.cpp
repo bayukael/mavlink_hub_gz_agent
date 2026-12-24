@@ -163,8 +163,14 @@ namespace pendarlab::sdk::mavlink_hub
 
     d->periodic_sender.setSendFn([this](const mavlink_message_t& msg) {
       const bool sent = d->endpoint_user != nullptr && d->endpoint_user->writeMessage(msg).has_value();
-      if (sent && msg.msgid == MAVLINK_MSG_ID_HIL_SENSOR) {
-        d->agent_report->noteHilSensorSend();
+      if (sent) {
+        // Only the two HIL messages the sensor path emits are reported; anything else the
+        // sender may carry in the future has no column and is ignored.
+        if (msg.msgid == MAVLINK_MSG_ID_HIL_SENSOR) {
+          d->agent_report->noteHilSensorSend();
+        } else if (msg.msgid == MAVLINK_MSG_ID_HIL_GPS) {
+          d->agent_report->noteHilGpsSend();
+        }
       }
       return sent;
     });

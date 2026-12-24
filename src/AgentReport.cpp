@@ -27,10 +27,11 @@ namespace pendarlab::sdk::mavlink_hub
   struct AgentReport::AgentReportImpl
   {
     /// One counter per reported stream. build() groups them as tx_gz | rx_gz | tx_mav |
-    /// rx_mav; within rx_gz the order is imu, baro, mag, pose, navsat.
+    /// rx_mav; within rx_gz the order is imu, baro, mag, pose, navsat, and within tx_mav
+    /// it is hil_sensor, hil_gps.
     explicit AgentReportImpl(FrequencyCounter::Clock clock)
         : imu(clock), baro(clock), mag(clock), pose(clock), navsat(clock),
-          actuator(clock), hil_actuator_controls(clock), hil_sensor(clock)
+          actuator(clock), hil_actuator_controls(clock), hil_sensor(clock), hil_gps(clock)
     {
     }
 
@@ -41,6 +42,7 @@ namespace pendarlab::sdk::mavlink_hub
     FrequencyCounter pose;                // rx_gz
     FrequencyCounter navsat;              // rx_gz
     FrequencyCounter hil_sensor;          // tx_mav: send rate of HIL_SENSOR
+    FrequencyCounter hil_gps;             // tx_mav: send rate of HIL_GPS
     FrequencyCounter hil_actuator_controls; // rx_mav: receive rate of HIL_ACTUATOR_CONTROLS
   };
 
@@ -64,6 +66,7 @@ namespace pendarlab::sdk::mavlink_hub
   void AgentReport::noteActuatorPublish() { d->actuator.note(); }
   void AgentReport::noteHilActuatorControlsReceive() { d->hil_actuator_controls.note(); }
   void AgentReport::noteHilSensorSend() { d->hil_sensor.note(); }
+  void AgentReport::noteHilGpsSend() { d->hil_gps.note(); }
 
   /// Renders the single-line report: tx_gz | rx_gz | tx_mav | rx_mav, integer Hz values.
   std::string AgentReport::build()
@@ -75,7 +78,9 @@ namespace pendarlab::sdk::mavlink_hub
         rateString(d->mag.frequency()) + "/" +
         rateString(d->pose.frequency()) + "/" +
         rateString(d->navsat.frequency());
-    const std::string tx_mav = rateString(d->hil_sensor.frequency());
+    const std::string tx_mav =
+        rateString(d->hil_sensor.frequency()) + "/" +
+        rateString(d->hil_gps.frequency());
     const std::string rx_mav = rateString(d->hil_actuator_controls.frequency());
     return tx_gz + "|" + rx_gz + "|" + tx_mav + "|" + rx_mav;
   }

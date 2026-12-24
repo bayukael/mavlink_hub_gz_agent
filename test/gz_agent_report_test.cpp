@@ -64,13 +64,14 @@ TEST(GzAgentReport, GroupsAreInTheTxGzRxGzTxMavRxMavOrder)
   GzAgent agent(makeConfig(), std::make_unique<NullResourceRequester>());
   const std::string text = agent.report();
   // Four groups separated by '|' in the order tx_gz | rx_gz | tx_mav | rx_mav; the rx_gz
-  // group bundles five values separated by '/'. Positions follow the README layout.
-  ASSERT_EQ(text.size(), size_t(15));
+  // group bundles five values and the tx_mav group two, separated by '/'. Positions follow
+  // the README layout.
+  ASSERT_EQ(text.size(), size_t(17));
   EXPECT_EQ(text, "0"          // tx_gz (actuator send rate)
                   "|"          // group separator
                   "0/0/0/0/0"  // rx_gz (imu, baro, mag, pose, navsat receive rates)
                   "|"          // group separator
-                  "0"          // tx_mav (HIL_SENSOR send rate)
+                  "0/0"        // tx_mav (HIL_SENSOR and HIL_GPS send rates)
                   "|"          // group separator
                   "0");        // rx_mav (HIL_ACTUATOR_CONTROLS receive rate)
 }
@@ -79,5 +80,5 @@ TEST(GzAgentReport, ReportsZeroRateBeforeAnyTraffic)
 {
   GzAgent agent(makeConfig(), std::make_unique<NullResourceRequester>());
   // No Gazebo or MAVLink traffic has flowed, so every group reads zero.
-  EXPECT_EQ(agent.report(), "0|0/0/0/0/0|0|0");
+  EXPECT_EQ(agent.report(), "0|0/0/0/0/0|0/0|0");
 }
