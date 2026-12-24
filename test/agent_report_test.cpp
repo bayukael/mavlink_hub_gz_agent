@@ -34,7 +34,7 @@ namespace
 TEST(AgentReport, EmptyReportRendersAZeroPerGroup)
 {
   AgentReport report;
-  EXPECT_EQ(report.build(), "0|0/0/0/0/0|0|0");
+  EXPECT_EQ(report.build(), "0|0/0/0/0/0|0/0|0");
 }
 
 TEST(AgentReport, ReportIsASingleLineWithoutLabels)
@@ -54,13 +54,13 @@ TEST(AgentReport, RendersInTheTxGzRxGzTxMavRxMavGroupOrder)
   AgentReport report;
   const std::string text = report.build();
   // Groups are separated by '|' in the order tx_gz | rx_gz | tx_mav | rx_mav; the rx_gz
-  // group bundles five values separated by '/'.
-  ASSERT_EQ(text.size(), size_t(15));
+  // group bundles five values and the tx_mav group two, separated by '/'.
+  ASSERT_EQ(text.size(), size_t(17));
   EXPECT_EQ(text, "0"          // tx_gz (actuator)
                   "|"          // group separator
                   "0/0/0/0/0"  // rx_gz (imu, baro, mag, pose, navsat)
                   "|"          // group separator
-                  "0"          // tx_mav (HIL_SENSOR)
+                  "0/0"        // tx_mav (HIL_SENSOR, HIL_GPS)
                   "|"          // group separator
                   "0");        // rx_mav (HIL_ACTUATOR_CONTROLS)
 }
@@ -83,9 +83,13 @@ TEST(AgentReport, ReportsRoundedIntegerRatesPerStream)
     noteAndAdvance([&]() { report.noteBaro(); }, clock, std::chrono::milliseconds(250));
   }
   // Mag, pose, navsat (rx_gz 3-5): no events -> 0 Hz.
-  // HIL_SENSOR (tx_mav): 5 events 0.125 s apart -> 8 Hz.
+  // HIL_SENSOR (tx_mav 1): 5 events 0.125 s apart -> 8 Hz.
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteHilSensorSend(); }, clock, std::chrono::milliseconds(125));
+  }
+  // HIL_GPS (tx_mav 2): 5 events 0.5 s apart -> the window spans 2 s -> 4/2 = 2 Hz.
+  for (int i = 0; i < 5; i++) {
+    noteAndAdvance([&]() { report.noteHilGpsSend(); }, clock, std::chrono::milliseconds(500));
   }
   // HIL_ACTUATOR_CONTROLS (rx_mav): 5 events 1 s apart -> the window spans 4 s ->
   // 4/4 = 1 Hz, rounded to 1.
@@ -93,7 +97,30 @@ TEST(AgentReport, ReportsRoundedIntegerRatesPerStream)
     noteAndAdvance([&]() { report.noteHilActuatorControlsReceive(); }, clock, std::chrono::seconds(1));
   }
 
-  EXPECT_EQ(report.build(), "8|4/4/0/0/0|8|1");
+  EXPECT_EQ(report.build(), "8|4/4/0/0/0|8/2|1");
+}
+
+TEST(AgentReport, TellsTheSensorAndGpsSendRatesApart)
+{
+  FakeClock clock;
+  AgentReport report([&clock]() { return clock.now(); });
+  // Only HIL_SENSOR traffic: the sensor rate is non-zero and the GPS rate stays zero.
+  for (int i = 0; i < 5; i++) {
+    noteAndAdvance([&]() { report.noteHilSensorSend(); }, clock, std::chrono::milliseconds(125));
+  }
+  EXPECT_EQ(report.build(), "0|0/0/0/0/0|8/0|0");
+}
+
+TEST(AgentReport, ReportsAGpsRateFromGpsSendsAlone)
+{
+  FakeClock clock;
+  AgentReport report([&clock]() { return clock.now(); });
+  // Only HIL_GPS traffic: the GPS rate is non-zero and the sensor rate stays zero, so a
+  // sent HIL_GPS that the report ignored would leave the tx_mav group at 0/0.
+  for (int i = 0; i < 5; i++) {
+    noteAndAdvance([&]() { report.noteHilGpsSend(); }, clock, std::chrono::milliseconds(125));
+  }
+  EXPECT_EQ(report.build(), "0|0/0/0/0/0|0/8|0");
 }
 
 TEST(AgentReport, RoundsFractionsToTheNearestHz)
@@ -105,5 +132,5 @@ TEST(AgentReport, RoundsFractionsToTheNearestHz)
   for (int i = 0; i < 5; i++) {
     noteAndAdvance([&]() { report.noteNavsat(); }, clock, std::chrono::milliseconds(300));
   }
-  EXPECT_EQ(report.build(), "0|0/0/0/0/3|0|0");
+  EXPECT_EQ(report.build(), "0|0/0/0/0/3|0/0|0");
 }

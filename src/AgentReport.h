@@ -9,11 +9,11 @@ namespace pendarlab::sdk::mavlink_hub
 {
   /** Aggregates the frequency content of the agent report: the send rate of the Gazebo
       topic the agent publishes (tx_gz), the receive rate of every Gazebo topic it
-      subscribes to (rx_gz), the send rate of the HIL_SENSOR MAVLink messages (tx_mav), and
-      the receive rate of the HIL_ACTUATOR_CONTROLS MAVLink messages (rx_mav). build()
-      renders the content as a single line of integer numbers separated only by separators,
-      in the four-group order tx_gz|rx_gz|tx_mav|rx_mav. The meaning of each position is
-      documented in README.md, not encoded as inline labels.
+      subscribes to (rx_gz), the send rates of the HIL_SENSOR and HIL_GPS MAVLink messages
+      (tx_mav), and the receive rate of the HIL_ACTUATOR_CONTROLS MAVLink messages (rx_mav).
+      build() renders the content as a single line of integer numbers separated only by
+      separators, in the four-group order tx_gz|rx_gz|tx_mav|rx_mav. The meaning of each
+      position is documented in README.md, not encoded as inline labels.
 
       Thread-safe: the note*() methods are called from Gazebo/MAVLink callback threads and
       build() from the report-requesting thread. */
@@ -49,9 +49,12 @@ namespace pendarlab::sdk::mavlink_hub
     void noteHilActuatorControlsReceive();
     /// Records one HIL_SENSOR MAVLink message sent to the endpoint.
     void noteHilSensorSend();
+    /// Records one HIL_GPS MAVLink message sent to the endpoint.
+    void noteHilGpsSend();
 
     /** Renders the report as a single line of integer rates (Hz) separated by '/' within a
-        group and by '|' between groups, in the order tx_gz|rx_gz|tx_mav|rx_mav. Rates are
+        group and by '|' between groups, in the order tx_gz|rx_gz|tx_mav|rx_mav. The tx_mav
+        group carries the HIL_SENSOR and HIL_GPS send rates, in that order. Rates are
         rounded to the nearest integer. A stream with no measurable traffic reads 0.
         @return the single-line report string. */
     std::string build();
