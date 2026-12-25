@@ -38,6 +38,15 @@ namespace pendarlab::sdk::mavlink_hub
       return static_cast<std::uint64_t>(stamp.sec()) * 1000000ULL +
              static_cast<std::uint64_t>(stamp.nsec()) / 1000ULL;
     }
+
+    /// @return true when the header carries a Gazebo stamp. A (sec, nsec) of (0, 0) is both
+    /// an unstamped message and the world's legitimate first sample at t = 0; the agent
+    /// treats it as no sample, so a cleared header can never become time_usec = 0.
+    bool hasStamp(const gz::msgs::Header& header)
+    {
+      const auto& stamp = header.stamp();
+      return stamp.sec() != 0 || stamp.nsec() != 0;
+    }
   } // namespace
 
   struct GzSensorConverter::Impl
@@ -58,34 +67,46 @@ namespace pendarlab::sdk::mavlink_hub
   /// Destroys the converter.
   GzSensorConverter::~GzSensorConverter() = default;
 
-  /// Converts a snapshot into sendable HIL_SENSOR / HIL_GPS messages. Emits HIL_SENSOR
-  /// only if imu/baro/mag updated, HIL_GPS only if navsat updated. @param snap the latest
-  /// sensor data and update flags. @return the messages to send (empty if nothing new).
+  /// @return true when the snapshot carries the fresh IMU sample a HIL_SENSOR is stamped
+  /// with: the IMU must have been updated since the last conversion and its header must
+  /// carry a set Gazebo stamp.
+  bool carriesHilSensorStamp(const SensorSnapshot& snap)
+  {
+    return snap.imu_updated && hasStamp(snap.imu.header());
+  }
+
+  /// Converts a snapshot into sendable HIL_SENSOR / HIL_GPS messages. Emits a HIL_SENSOR
+  /// only for a snapshot that carries a fresh, stamped IMU sample; emits HIL_GPS only when
+  /// the NavSat was updated. @param snap the latest sensor data and update flags.
+  /// @return the messages to send (empty if nothing new).
   std::vector<mavlink_message_t> GzSensorConverter::convert(const SensorSnapshot& snap)
   {
     std::vector<mavlink_message_t> result;
 
-    const bool sensor_updated = snap.imu_updated || snap.baro_updated || snap.mag_updated;
-    const bool navsat_updated = snap.navsat_updated;
-
-    if (sensor_updated || navsat_updated) {
+    // Policy: one timestamp authority. A HIL_SENSOR is sent only on a tick that carries a
+    // fresh IMU sample, and that sample's header is its only stamp. PX4 reads time_usec as
+    // its simulation clock, so a baro-only, mag-only or baro+mag tick sends nothing rather
+    // than a message stamped 0; the collector latches those samples until an IMU tick
+    // carries them. The gate is repeated here, and not only in the collector, so a
+    // collector regression cannot reintroduce the zero stamp.
+    if (carriesHilSensorStamp(snap)) {
       mavlink_hil_sensor_t sensor{};
-      sensor.time_usec = 0;
-      sensor.fields_updated = 0;
+      sensor.time_usec = stampToUsec(snap.imu.header());
+      sensor.fields_updated = kSourceAccel | kSourceGyro;
+      // PX4 anchors its lockstep clock on HIL_SENSOR instance 0, so hil_sensor.id stays at
+      // the zero value the initialisation above gives it. It is the sensor instance index,
+      // not a message id: a non-zero id would publish a second IMU instead of fixing a
+      // clock, and an out-of-range one makes PX4 drop the whole message.
 
-      if (snap.imu_updated) {
-        const auto& accel = snap.imu.linear_acceleration();
-        const auto& gyro = snap.imu.angular_velocity();
-        sensor.time_usec = stampToUsec(snap.imu.header());
-        // IMU is FLU, HIL_SENSOR is FRD.
-        sensor.xacc = static_cast<float>(accel.x());
-        sensor.yacc = static_cast<float>(-accel.y());
-        sensor.zacc = static_cast<float>(-accel.z());
-        sensor.xgyro = static_cast<float>(gyro.x());
-        sensor.ygyro = static_cast<float>(-gyro.y());
-        sensor.zgyro = static_cast<float>(-gyro.z());
-        sensor.fields_updated |= kSourceAccel | kSourceGyro;
-      }
+      const auto& accel = snap.imu.linear_acceleration();
+      const auto& gyro = snap.imu.angular_velocity();
+      // IMU is FLU, HIL_SENSOR is FRD.
+      sensor.xacc = static_cast<float>(accel.x());
+      sensor.yacc = static_cast<float>(-accel.y());
+      sensor.zacc = static_cast<float>(-accel.z());
+      sensor.xgyro = static_cast<float>(gyro.x());
+      sensor.ygyro = static_cast<float>(-gyro.y());
+      sensor.zgyro = static_cast<float>(-gyro.z());
 
       if (snap.baro_updated) {
         sensor.abs_pressure = static_cast<float>(snap.baro.pressure() / 100.0);
@@ -111,35 +132,16 @@ namespace pendarlab::sdk::mavlink_hub
         sensor.fields_updated |= kSourceMag;
       }
 
-      if (navsat_updated) {
+      if (snap.navsat_updated) {
         const auto& ns = snap.navsat;
 
-        // HIL_GPS from navsat.
-        mavlink_hil_gps_t gps{};
-        gps.time_usec = stampToUsec(ns.header());
-        gps.lat = static_cast<std::int32_t>(ns.latitude_deg() * 1e7);
-        gps.lon = static_cast<std::int32_t>(ns.longitude_deg() * 1e7);
-        gps.alt = static_cast<std::int32_t>(ns.altitude() * 1e3);
-        gps.fix_type = 3;
-        gps.satellites_visible = 20;
-        gps.eph = 100;
-        gps.epv = 100;
-        const double velocity = std::hypot(ns.velocity_east(), ns.velocity_north());
-        gps.vel = static_cast<std::uint16_t>(velocity * 100.0);
-        gps.vn = static_cast<std::int16_t>(ns.velocity_north() * 100.0);
-        gps.ve = static_cast<std::int16_t>(ns.velocity_east() * 100.0);
-        gps.vd = static_cast<std::int16_t>(-ns.velocity_up() * 100.0);
-        double cog = std::atan2(ns.velocity_east(), ns.velocity_north());
-        if (cog < 0.0) {
-          cog += 2.0 * kPi;
-        }
-        gps.cog = static_cast<std::uint16_t>((cog / kPi) * 18000.0);
-
-        mavlink_message_t gps_msg;
-        mavlink_msg_hil_gps_encode(kSysId, kCompId, &gps_msg, &gps);
-        result.push_back(gps_msg);
-
-        // Airspeed from navsat (velocity + altitude), attitude from latest pose.
+        // Airspeed stays a NavSat-tick product: it is derived from that sample's velocity
+        // and altitude, so it reaches the autopilot only on a tick that carries both a
+        // fresh NavSat and a fresh IMU sample. A tick between two NavSat samples keeps the
+        // bit clear, and a NavSat-only tick sends HIL_GPS alone. Before this gate the
+        // derivation also ran on every NavSat tick but its message was discarded unless a
+        // sensor bit was set in the same tick, so no airspeed update that used to arrive
+        // with a valid stamp is lost - only the ones that used to arrive stamped 0 are.
         const gz::math::Vector3d vel_ned(ns.velocity_north(), ns.velocity_east(), -ns.velocity_up());
         const double alt = ns.altitude();
         const float temperature_local = kTemperatureMsl - kLapseRate * static_cast<float>(alt);
@@ -163,11 +165,37 @@ namespace pendarlab::sdk::mavlink_hub
         sensor.fields_updated |= kSourceDiffPress;
       }
 
-      if (sensor_updated) {
-        mavlink_message_t sensor_msg;
-        mavlink_msg_hil_sensor_encode(kSysId, kCompId, &sensor_msg, &sensor);
-        result.insert(result.begin(), sensor_msg);
+      mavlink_message_t sensor_msg;
+      mavlink_msg_hil_sensor_encode(kSysId, kCompId, &sensor_msg, &sensor);
+      result.push_back(sensor_msg);
+    }
+
+    if (snap.navsat_updated) {
+      const auto& ns = snap.navsat;
+
+      mavlink_hil_gps_t gps{};
+      gps.time_usec = stampToUsec(ns.header());
+      gps.lat = static_cast<std::int32_t>(ns.latitude_deg() * 1e7);
+      gps.lon = static_cast<std::int32_t>(ns.longitude_deg() * 1e7);
+      gps.alt = static_cast<std::int32_t>(ns.altitude() * 1e3);
+      gps.fix_type = 3;
+      gps.satellites_visible = 20;
+      gps.eph = 100;
+      gps.epv = 100;
+      const double velocity = std::hypot(ns.velocity_east(), ns.velocity_north());
+      gps.vel = static_cast<std::uint16_t>(velocity * 100.0);
+      gps.vn = static_cast<std::int16_t>(ns.velocity_north() * 100.0);
+      gps.ve = static_cast<std::int16_t>(ns.velocity_east() * 100.0);
+      gps.vd = static_cast<std::int16_t>(-ns.velocity_up() * 100.0);
+      double cog = std::atan2(ns.velocity_east(), ns.velocity_north());
+      if (cog < 0.0) {
+        cog += 2.0 * kPi;
       }
+      gps.cog = static_cast<std::uint16_t>((cog / kPi) * 18000.0);
+
+      mavlink_message_t gps_msg;
+      mavlink_msg_hil_gps_encode(kSysId, kCompId, &gps_msg, &gps);
+      result.push_back(gps_msg);
     }
 
     return result;

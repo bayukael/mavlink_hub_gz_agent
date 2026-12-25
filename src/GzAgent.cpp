@@ -186,17 +186,25 @@ namespace pendarlab::sdk::mavlink_hub
         snap.imu_updated = d->imu_data_updated;
         d->imu_data_updated = false;
       }
+      // A HIL_SENSOR is only sent on a tick whose snapshot passes this check (see
+      // carriesHilSensorStamp), so baro and mag keep their updated flag until such a tick:
+      // clearing them here would drop a sample every time a send period misses the IMU.
+      const bool sensor_tick = carriesHilSensorStamp(snap);
       {
         std::lock_guard<std::mutex> lock(d->baro_data_mutex);
         snap.baro = d->baro_data;
-        snap.baro_updated = d->baro_data_updated;
-        d->baro_data_updated = false;
+        snap.baro_updated = sensor_tick && d->baro_data_updated;
+        if (sensor_tick) {
+          d->baro_data_updated = false;
+        }
       }
       {
         std::lock_guard<std::mutex> lock(d->mag_data_mutex);
         snap.mag = d->mag_data;
-        snap.mag_updated = d->mag_data_updated;
-        d->mag_data_updated = false;
+        snap.mag_updated = sensor_tick && d->mag_data_updated;
+        if (sensor_tick) {
+          d->mag_data_updated = false;
+        }
       }
       {
         std::lock_guard<std::mutex> lock(d->pose_data_mutex);

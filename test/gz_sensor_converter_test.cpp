@@ -160,8 +160,13 @@ namespace pendarlab::sdk::mavlink_hub
 
   TEST_F(GzSensorConverterTest, BaroAddsPressureHpaAndTemperature)
   {
+    // The baro sample is carried by a fresh IMU sample: HIL_SENSOR is only sent (and only
+    // stamped) on an IMU tick. What this test asserts is the baro payload, not the gate.
+    gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     gz::msgs::FluidPressure baro = makeBaro(101325.0);
     SensorSnapshot snap;
+    snap.imu = imu;
+    snap.imu_updated = true;
     snap.baro = baro;
     snap.baro_updated = true;
 
@@ -174,8 +179,11 @@ namespace pendarlab::sdk::mavlink_hub
 
   TEST_F(GzSensorConverterTest, MagDefaultTeslaToGaussNedFrame)
   {
+    gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
     SensorSnapshot snap;
+    snap.imu = imu;
+    snap.imu_updated = true;
     snap.mag = mag;
     snap.mag_updated = true;
 
@@ -193,8 +201,11 @@ namespace pendarlab::sdk::mavlink_hub
     auto cfg = makeConfig();
     cfg.gz_magnetometer_unit = "gauss";
     GzSensorConverter local_converter(cfg);
+    gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     gz::msgs::Magnetometer mag = makeMag(0.3, 0.4, 0.5);
     SensorSnapshot snap;
+    snap.imu = imu;
+    snap.imu_updated = true;
     snap.mag = mag;
     snap.mag_updated = true;
 
@@ -211,8 +222,11 @@ namespace pendarlab::sdk::mavlink_hub
     cfg.gz_magnetometer_frame = "enu";
     cfg.gz_magnetometer_unit = "gauss";
     GzSensorConverter local_converter(cfg);
+    gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     gz::msgs::Magnetometer mag = makeMag(0.3, 0.4, 0.5);
     SensorSnapshot snap;
+    snap.imu = imu;
+    snap.imu_updated = true;
     snap.mag = mag;
     snap.mag_updated = true;
 

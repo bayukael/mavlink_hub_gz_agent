@@ -46,6 +46,13 @@ namespace pendarlab::sdk::mavlink_hub
     bool pose_available = false;
   };
 
+  /** Whether the snapshot carries the fresh IMU sample a HIL_SENSOR may be stamped with:
+      the IMU must have been updated since the last conversion and its header must carry a
+      set Gazebo stamp. A tick that fails this check sends no HIL_SENSOR at all, because
+      HIL_SENSOR.time_usec is the autopilot's simulation clock and its only valid source is
+      a Gazebo header. @param snap the latest sensor data and update flags. */
+  bool carriesHilSensorStamp(const SensorSnapshot& snap);
+
   /** Converts a SensorSnapshot into HIL_SENSOR / HIL_GPS mavlink messages. The conversion
       is deterministic: outputs are pure functions of the input snapshot + config (no RNG,
       no sensor noise). The class holds no mutexes and no transport; it is unit-testable

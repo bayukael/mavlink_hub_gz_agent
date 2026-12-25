@@ -143,10 +143,15 @@ TEST(GzAgentSendReport, CountsTheHilGpsSendRateInTheTxMavGroup)
   ASSERT_EQ(navsat_pub.Valid(), true);
   ASSERT_EQ(agent.start(), true);
 
-  const gz::msgs::IMU imu;
+  // A HIL_SENSOR is only sent on a tick that carries a fresh IMU sample, and it is stamped
+  // from that sample's header, so the IMU (and the NavSat, for HIL_GPS) must be stamped or
+  // the agent would legitimately send nothing and this test would count zero sends.
+  gz::msgs::IMU imu;
+  imu.mutable_header()->mutable_stamp()->set_sec(1);
   const gz::msgs::FluidPressure baro;
   const gz::msgs::Magnetometer mag;
-  const gz::msgs::NavSat navsat;
+  gz::msgs::NavSat navsat;
+  navsat.mutable_header()->mutable_stamp()->set_sec(1);
 
   // gz-transport discovery is asynchronous: keep feeding the topics until the agent has sent
   // enough HIL_SENSOR and HIL_GPS messages to fill the report's five-event window.
