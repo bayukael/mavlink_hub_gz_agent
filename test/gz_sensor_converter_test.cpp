@@ -355,6 +355,88 @@ namespace pendarlab::sdk::mavlink_hub
     EXPECT_NE(sensor.fields_updated & kDiffPress, 0u);
   }
 
+  TEST_F(GzSensorConverterTest, BaroOnlySnapshotProducesNoHilSensor)
+  {
+    // The send window defect: a send period that catches a baro sample while missing the
+    // IMU sample used to encode a HIL_SENSOR whose time_usec no branch ever assigned.
+    gz::msgs::FluidPressure baro = makeBaro(101325.0);
+    SensorSnapshot snap;
+    snap.baro = &baro;
+    snap.baro_updated = true;
+
+    auto msgs = converter.convert(snap);
+    EXPECT_EQ(hasMsgid(msgs, MAVLINK_MSG_ID_HIL_SENSOR), false)
+        << "time_usec = " << findSensor(msgs).time_usec;
+  }
+
+  TEST_F(GzSensorConverterTest, MagOnlySnapshotProducesNoHilSensor)
+  {
+    gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
+    SensorSnapshot snap;
+    snap.mag = &mag;
+    snap.mag_updated = true;
+
+    auto msgs = converter.convert(snap);
+    EXPECT_EQ(hasMsgid(msgs, MAVLINK_MSG_ID_HIL_SENSOR), false)
+        << "time_usec = " << findSensor(msgs).time_usec;
+  }
+
+  TEST_F(GzSensorConverterTest, BaroAndMagOnlySnapshotProducesNoHilSensor)
+  {
+    gz::msgs::FluidPressure baro = makeBaro(101325.0);
+    gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
+    SensorSnapshot snap;
+    snap.baro = &baro;
+    snap.baro_updated = true;
+    snap.mag = &mag;
+    snap.mag_updated = true;
+
+    auto msgs = converter.convert(snap);
+    EXPECT_EQ(hasMsgid(msgs, MAVLINK_MSG_ID_HIL_SENSOR), false)
+        << "time_usec = " << findSensor(msgs).time_usec;
+  }
+
+  TEST_F(GzSensorConverterTest, EveryUpdateFlagCombinationSendsOnlyStampedHilSensors)
+  {
+    // The complete update-flag matrix: a HIL_SENSOR is only acceptable when it carries the
+    // IMU header's stamp, which also means a period without a fresh IMU sample sends none.
+    gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
+    gz::msgs::FluidPressure baro = makeBaro(101325.0);
+    gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
+
+    for (unsigned flags = 0; flags < 8u; ++flags) {
+      SensorSnapshot snap;
+      snap.imu = &imu;
+      snap.baro = &baro;
+      snap.mag = &mag;
+      snap.imu_updated = (flags & 0b001u) != 0u;
+      snap.baro_updated = (flags & 0b010u) != 0u;
+      snap.mag_updated = (flags & 0b100u) != 0u;
+
+      auto msgs = converter.convert(snap);
+      const bool has_sensor = hasMsgid(msgs, MAVLINK_MSG_ID_HIL_SENSOR);
+      EXPECT_EQ(has_sensor, snap.imu_updated) << "update flags " << flags;
+      if (has_sensor) {
+        EXPECT_EQ(findSensor(msgs).time_usec, 1500000u) << "update flags " << flags;
+      }
+    }
+  }
+
+  TEST_F(GzSensorConverterTest, ImuWithUnsetHeaderStampProducesNoHilSensor)
+  {
+    // An unset header stamp (0, 0) is indistinguishable from no sample, and copying it
+    // into time_usec is what resets PX4's simulation clock.
+    gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
+    imu.mutable_header()->mutable_stamp()->set_sec(0);
+    imu.mutable_header()->mutable_stamp()->set_nsec(0);
+    SensorSnapshot snap;
+    snap.imu = &imu;
+    snap.imu_updated = true;
+
+    auto msgs = converter.convert(snap);
+    EXPECT_EQ(hasMsgid(msgs, MAVLINK_MSG_ID_HIL_SENSOR), false);
+  }
+
   TEST_F(GzSensorConverterTest, AirspeedWithoutPoseUsesZeroBodyVelocity)
   {
     gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);

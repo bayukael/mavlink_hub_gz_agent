@@ -136,3 +136,17 @@ target_link_libraries(GzAgentSendReportTest
   PRIVATE gz-transport${GZ_TRANSPORT_VER}::core
   PRIVATE GTest::gtest_main
 )
+
+add_executable(GzAgentHilSensorStampTest
+  test/gz_agent_hil_sensor_stamp_test.cpp
+)
+target_include_directories(GzAgentHilSensorStampTest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(GzAgentHilSensorStampTest
+  PRIVATE MavlinkHubGzAgent
+  PRIVATE pendarlab::MavlinkHubSdk
+  PRIVATE gz-msgs${GZ_MSGS_VER}::gz-msgs${GZ_MSGS_VER}
+  PRIVATE gz-transport${GZ_TRANSPORT_VER}::core
+  PRIVATE GTest::gtest_main
+)
