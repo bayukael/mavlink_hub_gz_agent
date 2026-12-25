@@ -14,34 +14,36 @@
 
 namespace pendarlab::sdk::mavlink_hub
 {
-  /** A snapshot of the latest sensor data plus a flag per sensor indicating whether it
-      has been updated since the last conversion. The gz::msgs pointers may be null;
-      conversion of a given sensor only happens when both the pointer and its *_updated
-      flag are set. All pointers refer to objects owned by the caller and must remain
-      valid for the duration of the convert() call. */
+  /** A snapshot of the latest sensor data plus a flag per sensor indicating whether that
+      sample still has to be carried in the next message. The snapshot owns copies of the
+      samples: no member points into a message that a Gazebo callback may rewrite, so
+      convert() reads one stable set of values even while the agent keeps receiving. */
   struct SensorSnapshot
   {
-    /// Latest IMU sample, or null if unavailable.
-    const gz::msgs::IMU* imu = nullptr;
-    /// Latest barometric pressure sample, or null if unavailable.
-    const gz::msgs::FluidPressure* baro = nullptr;
-    /// Latest magnetometer sample, or null if unavailable.
-    const gz::msgs::Magnetometer* mag = nullptr;
-    /// Latest pose sample, or null if unavailable.
-    const gz::msgs::Pose* pose = nullptr;
-    /// Latest NavSat/GPS sample, or null if unavailable.
-    const gz::msgs::NavSat* navsat = nullptr;
+    /// Latest IMU sample, converted only when imu_updated is set.
+    gz::msgs::IMU imu;
+    /// Latest barometric pressure sample, converted only when baro_updated is set.
+    gz::msgs::FluidPressure baro;
+    /// Latest magnetometer sample, converted only when mag_updated is set.
+    gz::msgs::Magnetometer mag;
+    /// Latest pose sample; the attitude the airspeed derivation rotates the GPS velocity with.
+    gz::msgs::Pose pose;
+    /// Latest NavSat/GPS sample, converted only when navsat_updated is set.
+    gz::msgs::NavSat navsat;
 
-    /// Whether imu has been updated since the last conversion.
+    /// Whether these samples have not been carried by a sent message yet.
     bool imu_updated = false;
-    /// Whether baro has been updated since the last conversion.
+    /// Whether these samples have not been carried by a sent message yet.
     bool baro_updated = false;
-    /// Whether mag has been updated since the last conversion.
+    /// Whether these samples have not been carried by a sent message yet.
     bool mag_updated = false;
-    /// Whether pose has been updated since the last conversion.
-    bool pose_updated = false;
-    /// Whether navsat has been updated since the last conversion.
+    /// Whether this sample has not been carried by a sent message yet.
     bool navsat_updated = false;
+
+    /// Whether a pose sample has been received at all. Unlike the flags above this is not
+    /// per-tick state: attitude is an input to the airspeed derivation, not a measurement
+    /// the message carries, so the latest pose is used whenever a NavSat sample is converted.
+    bool pose_available = false;
   };
 
   /** Converts a SensorSnapshot into HIL_SENSOR / HIL_GPS mavlink messages. The conversion

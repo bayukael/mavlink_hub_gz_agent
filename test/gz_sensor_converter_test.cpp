@@ -8,10 +8,19 @@
 
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace pendarlab::sdk::mavlink_hub
 {
+  // Structural guard for the torn read: the snapshot must own its samples, so that no
+  // member can become a pointer into a message a sensor callback rewrites mid-conversion.
+  static_assert(!std::is_pointer_v<decltype(SensorSnapshot::imu)>);
+  static_assert(!std::is_pointer_v<decltype(SensorSnapshot::baro)>);
+  static_assert(!std::is_pointer_v<decltype(SensorSnapshot::mag)>);
+  static_assert(!std::is_pointer_v<decltype(SensorSnapshot::pose)>);
+  static_assert(!std::is_pointer_v<decltype(SensorSnapshot::navsat)>);
+
   namespace
   {
     constexpr std::uint16_t kAccel = 0b111;
@@ -130,7 +139,7 @@ namespace pendarlab::sdk::mavlink_hub
   {
     gz::msgs::IMU imu = makeImu(1.0, 2.0, 3.0, 0.1, 0.2, 0.3);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -153,7 +162,7 @@ namespace pendarlab::sdk::mavlink_hub
   {
     gz::msgs::FluidPressure baro = makeBaro(101325.0);
     SensorSnapshot snap;
-    snap.baro = &baro;
+    snap.baro = baro;
     snap.baro_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -167,7 +176,7 @@ namespace pendarlab::sdk::mavlink_hub
   {
     gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
     SensorSnapshot snap;
-    snap.mag = &mag;
+    snap.mag = mag;
     snap.mag_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -186,7 +195,7 @@ namespace pendarlab::sdk::mavlink_hub
     GzSensorConverter local_converter(cfg);
     gz::msgs::Magnetometer mag = makeMag(0.3, 0.4, 0.5);
     SensorSnapshot snap;
-    snap.mag = &mag;
+    snap.mag = mag;
     snap.mag_updated = true;
 
     auto msgs = local_converter.convert(snap);
@@ -204,7 +213,7 @@ namespace pendarlab::sdk::mavlink_hub
     GzSensorConverter local_converter(cfg);
     gz::msgs::Magnetometer mag = makeMag(0.3, 0.4, 0.5);
     SensorSnapshot snap;
-    snap.mag = &mag;
+    snap.mag = mag;
     snap.mag_updated = true;
 
     auto msgs = local_converter.convert(snap);
@@ -220,11 +229,11 @@ namespace pendarlab::sdk::mavlink_hub
     gz::msgs::Pose pose = makePose(1.0, 0.0, 0.0, 0.0);
     gz::msgs::NavSat navsat = makeNavSat(-33.5, 151.2, 100.0, 10.0, 5.0, 0.0);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
-    snap.pose = &pose;
-    snap.pose_updated = true;
-    snap.navsat = &navsat;
+    snap.pose = pose;
+    snap.pose_available = true;
+    snap.navsat = navsat;
     snap.navsat_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -257,11 +266,11 @@ namespace pendarlab::sdk::mavlink_hub
     gz::msgs::Pose pose = makePose(1.0, 0.0, 0.0, 0.0);
     gz::msgs::NavSat navsat = makeNavSat(0.0, 0.0, 0.0, 20.0, 0.0, 0.0);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
-    snap.pose = &pose;
-    snap.pose_updated = true;
-    snap.navsat = &navsat;
+    snap.pose = pose;
+    snap.pose_available = true;
+    snap.navsat = navsat;
     snap.navsat_updated = true;
 
     auto msgs1 = converter.convert(snap);
@@ -290,7 +299,7 @@ namespace pendarlab::sdk::mavlink_hub
   {
     gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     SensorSnapshot snap;
-    snap.imu = &imu; // pointer set but not updated
+    snap.imu = imu; // sample present but not updated
 
     auto msgs = converter.convert(snap);
     EXPECT_EQ(msgs.empty(), true);
@@ -300,7 +309,7 @@ namespace pendarlab::sdk::mavlink_hub
   {
     gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -313,9 +322,9 @@ namespace pendarlab::sdk::mavlink_hub
     gz::msgs::Pose pose = makePose(1.0, 0.0, 0.0, 0.0);
     gz::msgs::NavSat navsat = makeNavSat(0.0, 0.0, 50.0, 5.0, 0.0, 0.0);
     SensorSnapshot snap;
-    snap.pose = &pose;
-    snap.pose_updated = true;
-    snap.navsat = &navsat;
+    snap.pose = pose;
+    snap.pose_available = true;
+    snap.navsat = navsat;
     snap.navsat_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -331,15 +340,15 @@ namespace pendarlab::sdk::mavlink_hub
     gz::msgs::Pose pose = makePose(1.0, 0.0, 0.0, 0.0);
     gz::msgs::NavSat navsat = makeNavSat(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
-    snap.baro = &baro;
+    snap.baro = baro;
     snap.baro_updated = true;
-    snap.mag = &mag;
+    snap.mag = mag;
     snap.mag_updated = true;
-    snap.pose = &pose;
-    snap.pose_updated = true;
-    snap.navsat = &navsat;
+    snap.pose = pose;
+    snap.pose_available = true;
+    snap.navsat = navsat;
     snap.navsat_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -361,7 +370,7 @@ namespace pendarlab::sdk::mavlink_hub
     // IMU sample used to encode a HIL_SENSOR whose time_usec no branch ever assigned.
     gz::msgs::FluidPressure baro = makeBaro(101325.0);
     SensorSnapshot snap;
-    snap.baro = &baro;
+    snap.baro = baro;
     snap.baro_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -373,7 +382,7 @@ namespace pendarlab::sdk::mavlink_hub
   {
     gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
     SensorSnapshot snap;
-    snap.mag = &mag;
+    snap.mag = mag;
     snap.mag_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -386,9 +395,9 @@ namespace pendarlab::sdk::mavlink_hub
     gz::msgs::FluidPressure baro = makeBaro(101325.0);
     gz::msgs::Magnetometer mag = makeMag(0.0003, 0.0004, 0.0005);
     SensorSnapshot snap;
-    snap.baro = &baro;
+    snap.baro = baro;
     snap.baro_updated = true;
-    snap.mag = &mag;
+    snap.mag = mag;
     snap.mag_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -406,9 +415,9 @@ namespace pendarlab::sdk::mavlink_hub
 
     for (unsigned flags = 0; flags < 8u; ++flags) {
       SensorSnapshot snap;
-      snap.imu = &imu;
-      snap.baro = &baro;
-      snap.mag = &mag;
+      snap.imu = imu;
+      snap.baro = baro;
+      snap.mag = mag;
       snap.imu_updated = (flags & 0b001u) != 0u;
       snap.baro_updated = (flags & 0b010u) != 0u;
       snap.mag_updated = (flags & 0b100u) != 0u;
@@ -430,7 +439,7 @@ namespace pendarlab::sdk::mavlink_hub
     imu.mutable_header()->mutable_stamp()->set_sec(0);
     imu.mutable_header()->mutable_stamp()->set_nsec(0);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
 
     auto msgs = converter.convert(snap);
@@ -442,9 +451,9 @@ namespace pendarlab::sdk::mavlink_hub
     gz::msgs::IMU imu = makeImu(1, 2, 3, 0.1, 0.2, 0.3);
     gz::msgs::NavSat navsat = makeNavSat(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
     SensorSnapshot snap;
-    snap.imu = &imu;
+    snap.imu = imu;
     snap.imu_updated = true;
-    snap.navsat = &navsat;
+    snap.navsat = navsat;
     snap.navsat_updated = true;
 
     auto msgs = converter.convert(snap);

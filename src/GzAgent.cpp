@@ -58,7 +58,7 @@ namespace pendarlab::sdk::mavlink_hub
 
     std::mutex pose_data_mutex;
     gz::msgs::Pose pose_data;
-    bool pose_data_updated = false;
+    bool pose_data_available = false;
     std::chrono::steady_clock::time_point last_pose_timestamp;
 
     std::mutex navsat_data_mutex;
@@ -103,7 +103,7 @@ namespace pendarlab::sdk::mavlink_hub
       for (size_t i = 0; i < _msg.pose_size(); i++) {
         if (_msg.pose(i).name() == vehicle_name) {
           pose_data = _msg.pose(i);
-          pose_data_updated = true;
+          pose_data_available = true;
           last_pose_timestamp = std::chrono::steady_clock::now();
           agent_report->notePose();
         }
@@ -175,34 +175,37 @@ namespace pendarlab::sdk::mavlink_hub
       return sent;
     });
     d->periodic_sender.setCollectFn([this]() {
+      // Copy every sample under the lock that guards it. A pointer into the shared message
+      // would be dereferenced while a Gazebo callback rewrites that same message, and a
+      // gz::msgs assignment clears the destination before copying, so a read in that window
+      // sees a cleared header even though the sample is marked updated.
       SensorSnapshot snap;
       {
         std::lock_guard<std::mutex> lock(d->imu_data_mutex);
-        snap.imu = &d->imu_data;
+        snap.imu = d->imu_data;
         snap.imu_updated = d->imu_data_updated;
         d->imu_data_updated = false;
       }
       {
         std::lock_guard<std::mutex> lock(d->baro_data_mutex);
-        snap.baro = &d->baro_data;
+        snap.baro = d->baro_data;
         snap.baro_updated = d->baro_data_updated;
         d->baro_data_updated = false;
       }
       {
         std::lock_guard<std::mutex> lock(d->mag_data_mutex);
-        snap.mag = &d->mag_data;
+        snap.mag = d->mag_data;
         snap.mag_updated = d->mag_data_updated;
         d->mag_data_updated = false;
       }
       {
         std::lock_guard<std::mutex> lock(d->pose_data_mutex);
-        snap.pose = &d->pose_data;
-        snap.pose_updated = d->pose_data_updated;
-        d->pose_data_updated = false;
+        snap.pose = d->pose_data;
+        snap.pose_available = d->pose_data_available;
       }
       {
         std::lock_guard<std::mutex> lock(d->navsat_data_mutex);
-        snap.navsat = &d->navsat_data;
+        snap.navsat = d->navsat_data;
         snap.navsat_updated = d->navsat_data_updated;
         d->navsat_data_updated = false;
       }

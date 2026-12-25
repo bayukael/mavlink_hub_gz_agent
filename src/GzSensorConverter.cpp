@@ -73,10 +73,10 @@ namespace pendarlab::sdk::mavlink_hub
       sensor.time_usec = 0;
       sensor.fields_updated = 0;
 
-      if (snap.imu_updated && snap.imu != nullptr) {
-        const auto& accel = snap.imu->linear_acceleration();
-        const auto& gyro = snap.imu->angular_velocity();
-        sensor.time_usec = stampToUsec(snap.imu->header());
+      if (snap.imu_updated) {
+        const auto& accel = snap.imu.linear_acceleration();
+        const auto& gyro = snap.imu.angular_velocity();
+        sensor.time_usec = stampToUsec(snap.imu.header());
         // IMU is FLU, HIL_SENSOR is FRD.
         sensor.xacc = static_cast<float>(accel.x());
         sensor.yacc = static_cast<float>(-accel.y());
@@ -87,15 +87,15 @@ namespace pendarlab::sdk::mavlink_hub
         sensor.fields_updated |= kSourceAccel | kSourceGyro;
       }
 
-      if (snap.baro_updated && snap.baro != nullptr) {
-        sensor.abs_pressure = static_cast<float>(snap.baro->pressure() / 100.0);
+      if (snap.baro_updated) {
+        sensor.abs_pressure = static_cast<float>(snap.baro.pressure() / 100.0);
         sensor.temperature = 288.15f;
         sensor.fields_updated |= kSourceBaro;
       }
 
-      if (snap.mag_updated && snap.mag != nullptr) {
+      if (snap.mag_updated) {
         const double factor = (d->mag_unit == "gauss") ? 1.0 : 1e4;
-        const auto& ft = snap.mag->field_tesla();
+        const auto& ft = snap.mag.field_tesla();
         const double gz_x = ft.x() * factor;
         const double gz_y = ft.y() * factor;
         const double gz_z = ft.z() * factor;
@@ -111,8 +111,8 @@ namespace pendarlab::sdk::mavlink_hub
         sensor.fields_updated |= kSourceMag;
       }
 
-      if (navsat_updated && snap.navsat != nullptr) {
-        const auto& ns = *snap.navsat;
+      if (navsat_updated) {
+        const auto& ns = snap.navsat;
 
         // HIL_GPS from navsat.
         mavlink_hil_gps_t gps{};
@@ -147,8 +147,8 @@ namespace pendarlab::sdk::mavlink_hub
         const float air_density = kAirDensityMsl / density_ratio;
 
         gz::math::Vector3d vel_in_body(0.0, 0.0, 0.0);
-        if (snap.pose != nullptr) {
-          const auto& o = snap.pose->orientation();
+        if (snap.pose_available) {
+          const auto& o = snap.pose.orientation();
           const gz::math::Quaterniond q_gr(o.w(), o.x(), o.y(), o.z());
           static const gz::math::Quaterniond q_flu_to_frd(0, 1, 0, 0);
           static const gz::math::Quaterniond q_enu_to_ned(0, 0.70711, 0.70711, 0);
