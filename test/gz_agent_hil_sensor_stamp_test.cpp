@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 #include <gz/msgs/fluid_pressure.pb.h>
+#include <gz/msgs/header.pb.h>
 #include <gz/msgs/imu.pb.h>
 #include <gz/msgs/magnetometer.pb.h>
 #include <gz/transport/Node.hh>
@@ -13,6 +14,7 @@
 #include <mavlink_hub_sdk/manager_resource_requester/IManagerResourceRequester.h>
 #include <mavlink_hub_sdk/mavlink_endpoint_user/IMavlinkEndpointUser.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -30,12 +32,26 @@ namespace
   using pendarlab::sdk::mavlink_hub::IManagerResourceRequester;
   using pendarlab::sdk::mavlink_hub::IMavlinkEndpointUser;
 
-  // The stamp every IMU sample in this suite carries, in microseconds. PX4 reads
-  // HIL_SENSOR.time_usec as its simulation clock, so a test asserts this exact value.
-  constexpr std::uint64_t kImuStampUsec = 2'000'000;
+  // The first stamp of each stream, in microseconds. The tests advance them by the stream's
+  // own period so that every captured HIL_SENSOR can be traced back to a published sample.
+  constexpr std::uint64_t kImuBaseUsec = 2'000'000;
+  constexpr std::uint64_t kImuStepUsec = 12'000;
+  constexpr std::uint64_t kBaroBaseUsec = 3'000'000;
+  constexpr std::uint64_t kBaroStepUsec = 20'000;
+  constexpr std::uint64_t kMagBaseUsec = 4'000'000;
+  constexpr std::uint64_t kMagStepUsec = 40'000;
 
+  constexpr std::uint16_t kAccelGyroBits = 0b111111;
   constexpr std::uint16_t kBaroBits = 0b1101000000000;
   constexpr std::uint16_t kMagBits = 0b111000000;
+
+  /// Sets a message header stamp from microseconds. @param header the header to stamp.
+  /// @param usec the stamp as microseconds since the simulation epoch.
+  void setStamp(gz::msgs::Header* header, std::uint64_t usec)
+  {
+    header->mutable_stamp()->set_sec(static_cast<std::int32_t>(usec / 1000000ULL));
+    header->mutable_stamp()->set_nsec(static_cast<std::int32_t>((usec % 1000000ULL) * 1000ULL));
+  }
 
   /// Records every HIL_SENSOR the agent writes, decoded, so a test can assert on the
   /// timestamp and the fields of each message instead of only on a send count.
@@ -118,32 +134,29 @@ namespace
     return config;
   }
 
-  gz::msgs::IMU makeImu()
+  gz::msgs::IMU makeImu(std::uint64_t usec)
   {
     gz::msgs::IMU imu;
     imu.mutable_linear_acceleration()->set_z(9.81);
-    imu.mutable_header()->mutable_stamp()->set_sec(2);
-    imu.mutable_header()->mutable_stamp()->set_nsec(0);
+    setStamp(imu.mutable_header(), usec);
     return imu;
   }
 
-  gz::msgs::FluidPressure makeBaro()
+  gz::msgs::FluidPressure makeBaro(std::uint64_t usec)
   {
     gz::msgs::FluidPressure baro;
     baro.set_pressure(101325.0);
-    baro.mutable_header()->mutable_stamp()->set_sec(3);
-    baro.mutable_header()->mutable_stamp()->set_nsec(0);
+    setStamp(baro.mutable_header(), usec);
     return baro;
   }
 
-  gz::msgs::Magnetometer makeMag()
+  gz::msgs::Magnetometer makeMag(std::uint64_t usec)
   {
     gz::msgs::Magnetometer mag;
     mag.mutable_field_tesla()->set_x(0.0003);
     mag.mutable_field_tesla()->set_y(0.0004);
     mag.mutable_field_tesla()->set_z(0.0005);
-    mag.mutable_header()->mutable_stamp()->set_sec(4);
-    mag.mutable_header()->mutable_stamp()->set_nsec(0);
+    setStamp(mag.mutable_header(), usec);
     return mag;
   }
 
@@ -182,9 +195,10 @@ namespace
   }
 
   /// Feeds one topic until the agent reports the stream as flowing, so that a following
-  /// "nothing was sent" assertion is about the send rule and not about a dead subscription.
+  /// assertion is about the send rule and not about a dead subscription.
   /// @param agent the started agent. @param rate_index rx_gz position of the stream being
-  /// fed, e.g. 1 for baro. @return true once the report shows traffic on that stream.
+  /// fed, e.g. 1 for baro. @param publish publishes one sample. @return true once the report
+  /// shows traffic on that stream.
   template<typename Publish>
   bool waitForReceiveRate(GzAgent& agent, std::size_t rate_index, Publish publish)
   {
@@ -198,11 +212,29 @@ namespace
     }
     return false;
   }
+
+  /// @param sensors decoded HIL_SENSOR messages, in send order. @return their stamps.
+  std::vector<std::uint64_t> stampsOf(const std::vector<mavlink_hil_sensor_t>& sensors)
+  {
+    std::vector<std::uint64_t> stamps;
+    stamps.reserve(sensors.size());
+    for (const auto& sensor : sensors) {
+      stamps.push_back(sensor.time_usec);
+    }
+    return stamps;
+  }
+
+  /// @param published stamps the test published. @param usec a captured stamp. @return true
+  /// when the captured stamp belongs to a sample the test actually published.
+  bool isPublished(const std::vector<std::uint64_t>& published, std::uint64_t usec)
+  {
+    return std::find(published.begin(), published.end(), usec) != published.end();
+  }
 } // namespace
 
-TEST(GzAgentHilSensorStamp, BaroOnlyPeriodsSendNoHilSensor)
+TEST(GzAgentHilSensorStamp, BaroOnlyPeriodsCarryTheBaroStamp)
 {
-  const GzAgentConfig config = makeConfig("stamp_test_baro_vehicle", 100.0);
+  const GzAgentConfig config = makeConfig("stamp_test_baro_vehicle", 250.0);
   auto requester = std::make_unique<RecordingRequester>();
   RecordingRequester* recording_requester = requester.get();
   GzAgent agent(config, std::move(requester));
@@ -212,141 +244,91 @@ TEST(GzAgentHilSensorStamp, BaroOnlyPeriodsSendNoHilSensor)
   ASSERT_EQ(baro_pub.Valid(), true);
   ASSERT_EQ(agent.start(), true);
 
-  const gz::msgs::FluidPressure baro = makeBaro();
-  ASSERT_EQ(waitForReceiveRate(agent, 1, [&]() { baro_pub.Publish(baro); }), true)
-      << "report: " << agent.report();
+  std::uint64_t next_usec = kBaroBaseUsec;
+  std::vector<std::uint64_t> published;
+  const auto publish = [&]() {
+    baro_pub.Publish(makeBaro(next_usec));
+    published.push_back(next_usec);
+    next_usec += kBaroStepUsec;
+  };
 
-  // Twenty send periods, each fed by a fresh baro sample and by no IMU sample.
-  for (int i = 0; i < 20; ++i) {
-    baro_pub.Publish(baro);
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-
-  const std::size_t sent = recording_requester->endpoint->hilSensorCount();
-  const std::string report = agent.report();
-  agent.stop();
-
-  EXPECT_EQ(sent, std::size_t(0))
-      << "a send period without a fresh IMU sample cannot carry a valid stamp; report: "
-      << report;
-}
-
-TEST(GzAgentHilSensorStamp, MagOnlyPeriodsSendNoHilSensor)
-{
-  const GzAgentConfig config = makeConfig("stamp_test_mag_vehicle", 100.0);
-  auto requester = std::make_unique<RecordingRequester>();
-  RecordingRequester* recording_requester = requester.get();
-  GzAgent agent(config, std::move(requester));
-
-  gz::transport::Node node;
-  auto mag_pub = node.Advertise<gz::msgs::Magnetometer>(config.mag_topic);
-  ASSERT_EQ(mag_pub.Valid(), true);
-  ASSERT_EQ(agent.start(), true);
-
-  const gz::msgs::Magnetometer mag = makeMag();
-  ASSERT_EQ(waitForReceiveRate(agent, 2, [&]() { mag_pub.Publish(mag); }), true)
-      << "report: " << agent.report();
-
-  for (int i = 0; i < 20; ++i) {
-    mag_pub.Publish(mag);
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-
-  const std::size_t sent = recording_requester->endpoint->hilSensorCount();
-  const std::string report = agent.report();
-  agent.stop();
-
-  EXPECT_EQ(sent, std::size_t(0))
-      << "a send period without a fresh IMU sample cannot carry a valid stamp; report: "
-      << report;
-}
-
-TEST(GzAgentHilSensorStamp, PendingBaroSampleIsCarriedByTheNextImuTick)
-{
-  const GzAgentConfig config = makeConfig("stamp_test_pending_vehicle", 100.0);
-  auto requester = std::make_unique<RecordingRequester>();
-  RecordingRequester* recording_requester = requester.get();
-  GzAgent agent(config, std::move(requester));
-
-  gz::transport::Node node;
-  auto imu_pub = node.Advertise<gz::msgs::IMU>(config.imu_topic);
-  auto baro_pub = node.Advertise<gz::msgs::FluidPressure>(config.baro_topic);
-  ASSERT_EQ(imu_pub.Valid(), true);
-  ASSERT_EQ(baro_pub.Valid(), true);
-  ASSERT_EQ(agent.start(), true);
-
-  const gz::msgs::IMU imu = makeImu();
-  const gz::msgs::FluidPressure baro = makeBaro();
-  // Let a baro sample arrive with no IMU sample in flight, so it has to wait for a stamp.
-  ASSERT_EQ(waitForReceiveRate(agent, 1, [&]() { baro_pub.Publish(baro); }), true)
-      << "report: " << agent.report();
-
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (std::chrono::steady_clock::now() < deadline
-         && recording_requester->endpoint->hilSensorCount() < 3) {
-    imu_pub.Publish(imu);
-    baro_pub.Publish(baro);
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  ASSERT_EQ(waitForReceiveRate(agent, 1, publish), true) << "report: " << agent.report();
+  for (int i = 0; i < 30; ++i) {
+    publish();
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
   }
 
   const std::vector<mavlink_hil_sensor_t> sensors = recording_requester->endpoint->hilSensors();
   const std::string report = agent.report();
   agent.stop();
 
-  ASSERT_GE(sensors.size(), std::size_t(3)) << "report: " << report;
+  // A baro sample is a baro message on its own, stamped with its own header.
+  ASSERT_GT(sensors.size(), std::size_t(0))
+      << "a baro sample must reach the autopilot, not wait for an IMU sample; report: "
+      << report;
   for (const auto& sensor : sensors) {
-    EXPECT_EQ(sensor.time_usec, kImuStampUsec)
-        << "every HIL_SENSOR must carry the IMU sample's stamp; report: " << report;
+    EXPECT_NE(sensor.time_usec, 0u) << "stamp must be the baro sample's, never 0";
+    EXPECT_EQ(isPublished(published, sensor.time_usec), true)
+        << "stamp " << sensor.time_usec << " is not a published baro sample";
+    EXPECT_NE(sensor.fields_updated & kBaroBits, 0u);
+    EXPECT_EQ(sensor.fields_updated & kAccelGyroBits, 0u);
   }
-  // The baro sample that was waiting for a stamp is carried, not dropped.
-  EXPECT_NE(sensors.front().fields_updated & kBaroBits, 0u);
-  EXPECT_FLOAT_EQ(sensors.front().abs_pressure, 1013.25f);
+  const std::vector<std::uint64_t> stamps = stampsOf(sensors);
+  EXPECT_EQ(std::is_sorted(stamps.begin(), stamps.end()), true)
+      << "consecutive stamps must be non-decreasing";
 }
 
-TEST(GzAgentHilSensorStamp, PendingMagSampleIsCarriedByTheNextImuTick)
+TEST(GzAgentHilSensorStamp, MagOnlyPeriodsCarryTheMagStamp)
 {
-  const GzAgentConfig config = makeConfig("stamp_test_pending_mag_vehicle", 100.0);
+  const GzAgentConfig config = makeConfig("stamp_test_mag_vehicle", 250.0);
   auto requester = std::make_unique<RecordingRequester>();
   RecordingRequester* recording_requester = requester.get();
   GzAgent agent(config, std::move(requester));
 
   gz::transport::Node node;
-  auto imu_pub = node.Advertise<gz::msgs::IMU>(config.imu_topic);
   auto mag_pub = node.Advertise<gz::msgs::Magnetometer>(config.mag_topic);
-  ASSERT_EQ(imu_pub.Valid(), true);
   ASSERT_EQ(mag_pub.Valid(), true);
   ASSERT_EQ(agent.start(), true);
 
-  const gz::msgs::IMU imu = makeImu();
-  const gz::msgs::Magnetometer mag = makeMag();
-  ASSERT_EQ(waitForReceiveRate(agent, 2, [&]() { mag_pub.Publish(mag); }), true)
-      << "report: " << agent.report();
+  std::uint64_t next_usec = kMagBaseUsec;
+  std::vector<std::uint64_t> published;
+  const auto publish = [&]() {
+    mag_pub.Publish(makeMag(next_usec));
+    published.push_back(next_usec);
+    next_usec += kMagStepUsec;
+  };
 
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (std::chrono::steady_clock::now() < deadline
-         && recording_requester->endpoint->hilSensorCount() < 3) {
-    imu_pub.Publish(imu);
-    mag_pub.Publish(mag);
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  ASSERT_EQ(waitForReceiveRate(agent, 2, publish), true) << "report: " << agent.report();
+  for (int i = 0; i < 30; ++i) {
+    publish();
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
   }
 
   const std::vector<mavlink_hil_sensor_t> sensors = recording_requester->endpoint->hilSensors();
   const std::string report = agent.report();
   agent.stop();
 
-  ASSERT_GE(sensors.size(), std::size_t(3)) << "report: " << report;
+  ASSERT_GT(sensors.size(), std::size_t(0))
+      << "a mag sample must reach the autopilot, not wait for an IMU sample; report: "
+      << report;
   for (const auto& sensor : sensors) {
-    EXPECT_EQ(sensor.time_usec, kImuStampUsec)
-        << "every HIL_SENSOR must carry the IMU sample's stamp; report: " << report;
+    EXPECT_NE(sensor.time_usec, 0u) << "stamp must be the mag sample's, never 0";
+    EXPECT_EQ(isPublished(published, sensor.time_usec), true)
+        << "stamp " << sensor.time_usec << " is not a published mag sample";
+    EXPECT_NE(sensor.fields_updated & kMagBits, 0u);
+    EXPECT_EQ(sensor.fields_updated & (kAccelGyroBits | kBaroBits), 0u);
   }
-  EXPECT_NE(sensors.front().fields_updated & kMagBits, 0u);
+  const std::vector<std::uint64_t> stamps = stampsOf(sensors);
+  EXPECT_EQ(std::is_sorted(stamps.begin(), stamps.end()), true)
+      << "consecutive stamps must be non-decreasing";
 }
 
-TEST(GzAgentHilSensorStamp, EveryHilSensorAtTheFastestSendRateCarriesTheImuStamp)
+TEST(GzAgentHilSensorStamp, EachCallbackCarriesItsOwnStamp)
 {
-  // 250 Hz is the world's own rate and the default send_freq: the send period is then
-  // about one IMU spacing, which is the configuration the zero-stamp window was worst in.
-  const GzAgentConfig config = makeConfig("stamp_test_fast_vehicle", 250.0);
+  // A ~160 Hz IMU (slower than the send loop), a 50 Hz baro and a 25 Hz mag on one
+  // simulation clock. Every message must be stamped by the sample it carries, and the
+  // outgoing stream must stay in time order.
+  const GzAgentConfig config = makeConfig("stamp_test_all_vehicle", 250.0);
   auto requester = std::make_unique<RecordingRequester>();
   RecordingRequester* recording_requester = requester.get();
   GzAgent agent(config, std::move(requester));
@@ -360,17 +342,31 @@ TEST(GzAgentHilSensorStamp, EveryHilSensorAtTheFastestSendRateCarriesTheImuStamp
   ASSERT_EQ(mag_pub.Valid(), true);
   ASSERT_EQ(agent.start(), true);
 
-  const gz::msgs::IMU imu = makeImu();
-  const gz::msgs::FluidPressure baro = makeBaro();
-  const gz::msgs::Magnetometer mag = makeMag();
-
-  constexpr std::size_t kSendsNeeded = 20;
+  std::uint64_t imu_usec = kImuBaseUsec;
+  std::uint64_t baro_usec = kBaroBaseUsec;
+  std::uint64_t mag_usec = kMagBaseUsec;
+  std::vector<std::uint64_t> published;
+  constexpr std::size_t kSendsNeeded = 30;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (std::chrono::steady_clock::now() < deadline
-         && recording_requester->endpoint->hilSensorCount() < kSendsNeeded) {
-    imu_pub.Publish(imu);
-    baro_pub.Publish(baro);
-    mag_pub.Publish(mag);
+  for (int round = 0;
+       std::chrono::steady_clock::now() < deadline
+       && recording_requester->endpoint->hilSensorCount() < kSendsNeeded;
+       ++round) {
+    if (round % 3 == 0) {
+      imu_pub.Publish(makeImu(imu_usec));
+      published.push_back(imu_usec);
+      imu_usec += kImuStepUsec;
+    }
+    if (round % 5 == 0) {
+      baro_pub.Publish(makeBaro(baro_usec));
+      published.push_back(baro_usec);
+      baro_usec += kBaroStepUsec;
+    }
+    if (round % 10 == 0) {
+      mag_pub.Publish(makeMag(mag_usec));
+      published.push_back(mag_usec);
+      mag_usec += kMagStepUsec;
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
 
@@ -380,7 +376,25 @@ TEST(GzAgentHilSensorStamp, EveryHilSensorAtTheFastestSendRateCarriesTheImuStamp
 
   ASSERT_GE(sensors.size(), kSendsNeeded) << "report: " << report;
   for (const auto& sensor : sensors) {
-    EXPECT_EQ(sensor.time_usec, kImuStampUsec)
-        << "every HIL_SENSOR must carry the IMU sample's stamp; report: " << report;
+    EXPECT_NE(sensor.time_usec, 0u) << "stamp must be a sample's, never 0";
+    EXPECT_EQ(isPublished(published, sensor.time_usec), true)
+        << "stamp " << sensor.time_usec << " is not a published sample";
   }
+  // The vector is sorted before it is sent, so the stream itself is non-decreasing.
+  const std::vector<std::uint64_t> stamps = stampsOf(sensors);
+  EXPECT_EQ(std::is_sorted(stamps.begin(), stamps.end()), true)
+      << "consecutive stamps must be non-decreasing; report: " << report;
+
+  // All three streams reach the autopilot, each under its own stamp.
+  bool saw_imu = false;
+  bool saw_baro = false;
+  bool saw_mag = false;
+  for (const auto& sensor : sensors) {
+    saw_imu = saw_imu || (sensor.fields_updated & kAccelGyroBits) != 0u;
+    saw_baro = saw_baro || (sensor.fields_updated & kBaroBits) != 0u;
+    saw_mag = saw_mag || (sensor.fields_updated & kMagBits) != 0u;
+  }
+  EXPECT_EQ(saw_imu, true) << "report: " << report;
+  EXPECT_EQ(saw_baro, true) << "report: " << report;
+  EXPECT_EQ(saw_mag, true) << "report: " << report;
 }
