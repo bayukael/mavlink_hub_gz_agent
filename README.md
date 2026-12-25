@@ -33,11 +33,16 @@ Gazebo Simulator provides sensor messages:
 
 Sensor sending runs on a background thread at the configured `send_freq` (in Hz). Each tick, the agent snapshots the latest sensor data, and only sends if there is new data:
 
-- A `HIL_SENSOR` message is emitted only when IMU, barometer, and magnetometer have all been updated since the last tick.
+- A `HIL_SENSOR` message is emitted only on a tick that carries a fresh IMU sample, and its `time_usec` is that sample's Gazebo header stamp. A tick without a fresh IMU sample sends no `HIL_SENSOR` at all.
+- A barometer or magnetometer sample that arrives on a tick without a fresh IMU sample is not lost: the agent keeps its updated flag until a tick that can carry it, and that `HIL_SENSOR` then carries it next to the IMU sample. The cost of this rule is that the barometer and magnetometer stop flowing if the IMU stream stops.
 - A `HIL_GPS` message is emitted only when the NavSat has been updated since the last tick.
 - If nothing is new, nothing is sent.
 
-The conversion is deterministic (no noise / no RNG): FLU→FRD for accel/gyro, barometer pressure + temperature, magnetometer unit/frame handling, and airspeed derived from NavSat velocity and altitude via the `gz::math` attitude rotation.
+`HIL_SENSOR.time_usec` must always be a real Gazebo stamp, because the autopilot uses that field as its simulation clock (PX4's lockstep time): a message stamped `0` sets that clock back to `0` and the estimator never converges. That is why the IMU sample is the only timestamp authority - a barometer or magnetometer header would mix two timelines inside the one field the autopilot reads - and why a sample whose header stamp is unset `(0, 0)` is treated as no sample. One consequence worth keeping: consecutive `HIL_SENSOR` stamps come from a single monotonic source, so they never go backwards. The agent also leaves `HIL_SENSOR.id` at `0` on purpose: it is the sensor instance index, and only instance `0` is the IMU that PX4 anchors its lockstep clock to, so a non-zero id would hide the clock instead of fixing it.
+
+Because `HIL_SENSOR` follows the IMU sample, its rate (`tx_mav[0]` in the report) tracks the imu receive rate (`rx_gz[0]`); barometer and magnetometer samples are batched into those messages, so `rx_gz[1]` and `rx_gz[2]` can read higher than `tx_mav[0]`.
+
+The conversion is deterministic (no noise / no RNG): FLU→FRD for accel/gyro, barometer pressure + temperature, magnetometer unit/frame handling, and airspeed derived from NavSat velocity and altitude via the `gz::math` attitude rotation. Airspeed stays a NavSat-tick product: `diff_pressure` is only present in a `HIL_SENSOR` whose tick also carries a fresh NavSat sample, so it reaches the autopilot at the NavSat rate, not at the send rate.
 
 ### Actuator data: Autopilot Software -> Gazebo Simulator
 
