@@ -233,3 +233,7 @@ gz_magnetometer_frame: enu
 ```
 
 The other combination (`tesla`/`ned`) is the default, so it is produced by simply omitting these keys (see the earlier examples).
+
+## License
+
+This repository is released under the BSD 3-Clause License (SPDX: `BSD-3-Clause`). The full terms are in [`LICENSE`](./LICENSE).
